@@ -5502,8 +5502,18 @@
                     // Calculate net profit/loss percentage
                     const netProfitPercentage = closed && t.entry_price ? ((net / (t.entry_price * (t.quantity || 0))) * 100) : 0;
                     
+                    // Determine trade status
+                    const isClosed = t.exit_date && t.exit_price && (!t.exit_quantity || t.exit_quantity >= t.quantity);
+                    const isPartialExit = t.exit_date && t.exit_price && t.exit_quantity && t.exit_quantity < t.quantity;
+                    
+                    // Always use entry_date for chronological ordering to maintain the sequence of when entries were made
+                    // This ensures deposits/withdrawals appear in correct chronological position relative to when trades were entered
+                    const chronologicalDate = t.entry_date;
+                    const displayDate = (isClosed && !isPartialExit) ? t.exit_date : t.entry_date;
+                    
                     return {
-                        date: formatDateForDisplay(t.exit_date || t.entry_date) || '—',
+                        date: formatDateForDisplay(displayDate) || '—',
+                        chronologicalDate: formatDateForDisplay(chronologicalDate) || '—', // For sorting
                         type: 'Trade',
                         symbol: t.asset || '—',
                         strategy: t.strategy || '—',
@@ -5520,6 +5530,7 @@
                 });
                 const ledgerRows = ledger.map(l => ({
                     date: formatDateForDisplay(l.date) || '—',
+                    chronologicalDate: formatDateForDisplay(l.date) || '—', // Add chronologicalDate for consistent sorting
                     type: l.type,
                     symbol: l.type,
                     strategy: '—',
@@ -5534,7 +5545,46 @@
                     notes: l.notes || '—'
                 }));
 
-                let allRows = [...tradeRows, ...ledgerRows].sort((a,b) => String(a.date).localeCompare(String(b.date)));
+                // Sort by date in strict chronological order (no grouping by type)
+                let allRows = [...tradeRows, ...ledgerRows].sort((a, b) => {
+                    // Parse dates for proper chronological sorting
+                    const parseDate = (dateStr) => {
+                        if (!dateStr || dateStr === '—') return new Date(0); // Put invalid dates at the beginning
+                        
+                        // Handle DD-MM-YYYY format (from formatDateForDisplay)
+                        if (dateStr.includes('-') && dateStr.split('-').length === 3) {
+                            const parts = dateStr.split('-');
+                            if (parts.length === 3) {
+                                const [day, month, year] = parts;
+                                return new Date(year, month - 1, day);
+                            }
+                        }
+                        // Handle DD/MM/YYYY format
+                        else if (dateStr.includes('/')) {
+                            const parts = dateStr.split('/');
+                            if (parts.length === 3) {
+                                return new Date(parts[2], parts[1] - 1, parts[0]);
+                            }
+                        }
+                        // Handle YYYY-MM-DD format
+                        else if (dateStr.match(/^\d{4}-\d{2}-\d{2}$/)) {
+                            return new Date(dateStr);
+                        }
+                        
+                        // Fallback to direct date parsing
+                        return new Date(dateStr);
+                    };
+                    
+                    // Use chronologicalDate for consistent sorting (both trades and ledger entries now have this field)
+                    const sortDateA = a.chronologicalDate;
+                    const sortDateB = b.chronologicalDate;
+                    
+                    const dateA = parseDate(sortDateA);
+                    const dateB = parseDate(sortDateB);
+                    
+                    // Sort purely by chronological date (no secondary sorting)
+                    return dateA.getTime() - dateB.getTime();
+                });
                 
                 // Apply filters if provided
                 if (filters.transactionType && filters.transactionType !== 'All Types') {
